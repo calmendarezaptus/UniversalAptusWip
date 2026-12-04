@@ -116,34 +116,100 @@ export function sumTotals(rows: Renglon[]): Total[] {
     .sort((a, b) => (orden.indexOf(a.moneda) + 1 || 9) - (orden.indexOf(b.moneda) + 1 || 9) || a.moneda.localeCompare(b.moneda))
 }
 
-export interface NodoProyecto { key: string; proyecto: string; totales: Total[]; renglones: Renglon[] }
-export interface NodoCliente { key: string; cliente: string; totales: Total[]; proyectos: NodoProyecto[] }
-export interface NodoResponsable { key: string; responsable: string; totales: Total[]; clientes: NodoCliente[] }
+// ── Árbol como el WIP original: Moneda → Responsable → Cliente → Proyecto → renglones ──
+// Cada bloque es de una sola moneda, así que cada nodo lleva un solo total (nunca se suman monedas).
+export type Nivel = 0 | 1 | 2 | 3
+export interface Nodo { key: string; nivel: Nivel; nombre: string; total: Total; hijos: Nodo[]; renglones: Renglon[] }
 
-const SIN_RESPONSABLE = 'Sin responsable'
+export const SIN_RESPONSABLE = 'Sin responsable'
 function groupBy<T>(rows: T[], key: (r: T) => string): Map<string, T[]> {
   const m = new Map<string, T[]>()
   for (const r of rows) { const k = key(r); const list = m.get(k); if (list) list.push(r); else m.set(k, [r]) }
   return m
 }
 const byName = (a: string, b: string) => a.localeCompare(b, 'es', { sensitivity: 'base' })
+const ORDEN_MONEDA = ['MXN', 'USD', 'EUR']
+const byMoneda = (a: string, b: string) => (ORDEN_MONEDA.indexOf(a) + 1 || 9) - (ORDEN_MONEDA.indexOf(b) + 1 || 9) || a.localeCompare(b)
+const byResponsable = (a: string, b: string) => (a === SIN_RESPONSABLE ? 1 : 0) - (b === SIN_RESPONSABLE ? 1 : 0) || byName(a, b)
+const ORDEN_TIPO: Record<string, number> = { tiempo: 0, gasto: 1, fijo: 2 }
+// Como el original: primero tiempos, luego gastos (y fijos); cada grupo por fecha ascendente.
+const byRenglon = (a: Renglon, b: Renglon) => (ORDEN_TIPO[a.tipo] ?? 9) - (ORDEN_TIPO[b.tipo] ?? 9) || a.fecha.localeCompare(b.fecha) || a.id.localeCompare(b.id)
+const claveProyecto = (r: Renglon) => String(r.proyecto_id ?? r.zoho_project_id ?? r.proyecto)
 
-// Responsables por nombre ("Sin responsable" al final); clientes y proyectos por nombre; renglones por fecha (recientes primero).
-export function buildTree(rows: Renglon[]): NodoResponsable[] {
-  const resp = [...groupBy(rows, r => r.responsable || SIN_RESPONSABLE)].sort(([a], [b]) => (a === SIN_RESPONSABLE ? 1 : 0) - (b === SIN_RESPONSABLE ? 1 : 0) || byName(a, b))
-  return resp.map(([responsable, rRows]) => ({
-    key: 'r:' + responsable, responsable, totales: sumTotals(rRows),
-    clientes: [...groupBy(rRows, r => r.cliente_id || r.cliente)].map(([cKey, cRows]) => ({
-      key: `r:${responsable}|c:${cKey}`, cliente: cRows[0].cliente, totales: sumTotals(cRows),
-      proyectos: [...groupBy(cRows, r => String(r.proyecto_id ?? r.zoho_project_id ?? r.proyecto))].map(([pKey, pRows]) => ({
-        key: `r:${responsable}|c:${cKey}|p:${pKey}`, proyecto: pRows[0].proyecto, totales: sumTotals(pRows),
-        renglones: [...pRows].sort((a, b) => b.fecha.localeCompare(a.fecha) || a.id.localeCompare(b.id)),
-      })).sort((a, b) => byName(a.proyecto, b.proyecto)),
-    })).sort((a, b) => byName(a.cliente, b.cliente)),
-  }))
+function nodo(key: string, nivel: Nivel, nombre: string, rows: Renglon[], hijos: Nodo[], renglones: Renglon[] = []): Nodo {
+  return { key, nivel, nombre, total: sumTotals(rows)[0], hijos, renglones }
 }
 
-export const responsablesDe = (rows: Renglon[]) => [...new Set(rows.map(r => r.responsable || SIN_RESPONSABLE))].sort((a, b) => (a === SIN_RESPONSABLE ? 1 : 0) - (b === SIN_RESPONSABLE ? 1 : 0) || byName(a, b))
+export function buildTree(rows: Renglon[]): Nodo[] {
+  return [...groupBy(rows, r => r.moneda)].sort(([a], [b]) => byMoneda(a, b)).map(([moneda, mRows]) => {
+    const k0 = 'm:' + moneda
+    const responsables = [...groupBy(mRows, r => r.responsable || SIN_RESPONSABLE)].sort(([a], [b]) => byResponsable(a, b)).map(([resp, rRows]) => {
+      const k1 = `${k0}|r:${resp}`
+      const clientes = [...groupBy(rRows, r => r.cliente_id || r.cliente)].map(([ck, cRows]) => {
+        const k2 = `${k1}|c:${ck}`
+        const proyectos = [...groupBy(cRows, claveProyecto)].map(([pk, pRows]) => nodo(`${k2}|p:${pk}`, 3, pRows[0].proyecto, pRows, [], [...pRows].sort(byRenglon)))
+        return nodo(k2, 2, cRows[0].cliente, cRows, proyectos.sort((a, b) => byName(a.nombre, b.nombre)))
+      })
+      return nodo(k1, 1, resp, rRows, clientes.sort((a, b) => byName(a.nombre, b.nombre)))
+    })
+    return nodo(k0, 0, moneda, mRows, responsables)
+  })
+}
+
+// Filas que se ven con los nodos abiertos (un nodo cerrado oculta todo lo de abajo).
+export type Fila = { tipo: 'grupo'; key: string; nodo: Nodo; abierto: boolean } | { tipo: 'renglon'; key: string; r: Renglon }
+export function filasVisibles(tree: Nodo[], abiertos: Set<string>): Fila[] {
+  const out: Fila[] = []
+  const walk = (n: Nodo) => {
+    const abierto = abiertos.has(n.key)
+    out.push({ tipo: 'grupo', key: n.key, nodo: n, abierto })
+    if (!abierto) return
+    n.hijos.forEach(walk)
+    for (const r of n.renglones) out.push({ tipo: 'renglon', key: `${n.key}|${r.id}`, r })
+  }
+  tree.forEach(walk)
+  return out
+}
+
+// "Ver hasta": 0 = solo monedas, 1 = responsables, 2 = clientes, 3 = proyectos, 4 = renglones.
+export const NIVELES = ['Moneda', 'Responsable', 'Cliente', 'Proyecto', 'Renglones'] as const
+export function abiertosHasta(tree: Nodo[], hasta: number): Set<string> {
+  const s = new Set<string>()
+  const walk = (n: Nodo) => { if (n.nivel < hasta) { s.add(n.key); n.hijos.forEach(walk) } }
+  tree.forEach(walk)
+  return s
+}
+
+// ── Resúmenes (las tablas de abajo del original), por moneda ──
+export type Eje = 'responsable' | 'cliente' | 'proyecto' | 'abogado'
+export interface FilaResumen extends Total { nombre: string; detalle?: string }
+const EJE: Record<Eje, { key: (r: Renglon) => string; nombre: (r: Renglon) => string; detalle?: (r: Renglon) => string }> = {
+  responsable: { key: r => r.responsable || SIN_RESPONSABLE, nombre: r => r.responsable || SIN_RESPONSABLE },
+  cliente: { key: r => r.cliente_id || r.cliente, nombre: r => r.cliente },
+  proyecto: { key: r => `${r.cliente_id || r.cliente}|${claveProyecto(r)}`, nombre: r => r.proyecto, detalle: r => r.cliente },
+  abogado: { key: r => r.abogado || '', nombre: r => r.abogado || 'Sin abogado' },
+}
+// El mismo cliente con varios responsables se suma en una sola fila (la API lo repite bajo cada uno).
+export function resumenPor(rows: Renglon[], eje: Eje): FilaResumen[] {
+  const def = EJE[eje]
+  return [...groupBy(rows, r => `${r.moneda}\u0000${def.key(r)}`).values()]
+    .map(g => ({ ...sumTotals(g)[0], nombre: def.nombre(g[0]), ...(def.detalle ? { detalle: def.detalle(g[0]) } : {}) }))
+    .sort((a, b) => byMoneda(a.moneda, b.moneda) || (eje === 'responsable' ? byResponsable(a.nombre, b.nombre) : byName(a.nombre, b.nombre)) || byName(a.detalle ?? '', b.detalle ?? ''))
+}
+
+// Total por moneda de un resumen (pie de la tabla).
+export function totalesResumen(filas: Total[]): Total[] {
+  const campos = ['renglones', 'horas', 'importe_tiempo', 'importe_gastos', 'importe_fijos', 'importe'] as const
+  const m = new Map<string, Total>()
+  for (const f of filas) {
+    const t = m.get(f.moneda) ?? { moneda: f.moneda, renglones: 0, horas: 0, importe_tiempo: 0, importe_gastos: 0, importe_fijos: 0, importe: 0 }
+    for (const c of campos) t[c] = round2(t[c] + f[c])
+    m.set(f.moneda, t)
+  }
+  return [...m.values()].sort((a, b) => byMoneda(a.moneda, b.moneda))
+}
+
+export const responsablesDe =(rows: Renglon[]) => [...new Set(rows.map(r => r.responsable || SIN_RESPONSABLE))].sort(byResponsable)
 
 // ── Presentación ──
 export const ESTADO_LABEL: Record<Estado, string> = {
@@ -156,7 +222,9 @@ export function formatMoney(n: number, moneda?: string) {
   const s = (Number(n) || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
   return moneda ? `${s} ${moneda}` : s
 }
-export const formatHoras = (n: number) => (Number(n) || 0).toLocaleString('es-MX', { maximumFractionDigits: 2 })
+// Como el original: "$1,234.56" (el signo va después del $); el código de moneda se pone aparte.
+export const dinero = (n: number) => '$' + formatMoney(n)
+export const formatHoras = (n: number) => (Number(n) || 0).toLocaleString('es-MX', { minimumFractionDigits: 1, maximumFractionDigits: 2 })
 export function formatFecha(iso: string) {
   const [y, m, d] = iso.slice(0, 10).split('-')
   return y && m && d ? `${d}/${m}/${y}` : iso

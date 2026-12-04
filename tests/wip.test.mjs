@@ -43,11 +43,47 @@ test('aplanar, agrupar y sumar por moneda sin mezclar', () => {
   const rows = lib.flatten(data)
   assert.equal(rows.length, 4)
   const tree = lib.buildTree(rows)
-  assert.deepEqual(tree.map(r => r.responsable), ['Ana', 'Sin responsable'])
-  assert.deepEqual(tree[0].totales, [{ moneda: 'MXN', renglones: 2, horas: 1.25, importe_tiempo: 100.1, importe_gastos: 0.2, importe_fijos: 0, importe: 100.3 }])
-  assert.deepEqual(tree[1].totales.map(t => [t.moneda, t.importe]), [['MXN', 1000], ['USD', 50]])
-  assert.deepEqual(tree[1].clientes[0].proyectos[0].renglones.map(r => r.id), ['b2', 'b1']) // recientes primero
+  // Moneda arriba (MXN primero), luego responsables con "Sin responsable" al final.
+  assert.deepEqual(tree.map(m => [m.nombre, m.total.importe]), [['MXN', 1100.3], ['USD', 50]])
+  assert.deepEqual(tree[0].hijos.map(r => r.nombre), ['Ana', 'Sin responsable'])
+  assert.deepEqual(tree[0].hijos[0].total, { moneda: 'MXN', renglones: 2, horas: 1.25, importe_tiempo: 100.1, importe_gastos: 0.2, importe_fijos: 0, importe: 100.3 })
+  assert.deepEqual(tree[1].hijos.map(r => [r.nombre, r.total.importe]), [['Sin responsable', 50]])
+  const proyecto = tree[0].hijos[0].hijos[0].hijos[0]
+  assert.equal(proyecto.nivel, 3)
+  assert.deepEqual(proyecto.renglones.map(r => r.id), ['a1', 'a2']) // tiempos y luego gastos
   assert.deepEqual(lib.responsablesDe(rows), ['Ana', 'Sin responsable'])
+})
+
+test('renglones: tiempos, luego gastos y fijos; cada grupo por fecha ascendente', () => {
+  const rows = [row({ id: 'g1', tipo: 'gasto', fecha: '2026-11-01' }), row({ id: 't2', fecha: '2026-11-09' }), row({ id: 'f1', tipo: 'fijo', fecha: '2026-10-01' }), row({ id: 't1', fecha: '2026-11-02' })]
+  assert.deepEqual(lib.buildTree(rows)[0].hijos[0].hijos[0].hijos[0].renglones.map(r => r.id), ['t1', 't2', 'g1', 'f1'])
+})
+
+test('filas visibles y "ver hasta" cada nivel', () => {
+  const tree = lib.buildTree(lib.flatten(data))
+  const filas = n => lib.filasVisibles(tree, lib.abiertosHasta(tree, n))
+  assert.deepEqual(filas(0).map(f => f.nodo.nombre), ['MXN', 'USD'])
+  assert.deepEqual(filas(1).map(f => f.nodo.nombre), ['MXN', 'Ana', 'Sin responsable', 'USD', 'Sin responsable'])
+  assert.equal(filas(3).filter(f => f.tipo === 'renglon').length, 0)
+  const todo = filas(4)
+  assert.equal(todo.filter(f => f.tipo === 'renglon').length, 4)
+  assert.equal(new Set(todo.map(f => f.key)).size, todo.length) // claves únicas para React
+  // Un nodo cerrado oculta todo lo de abajo aunque sus hijos sigan "abiertos".
+  const abiertos = lib.abiertosHasta(tree, 4); abiertos.delete('m:MXN')
+  assert.deepEqual(lib.filasVisibles(tree, abiertos).map(f => f.tipo === 'grupo' ? f.nodo.nombre : f.r.id).slice(0, 2), ['MXN', 'USD'])
+})
+
+test('resúmenes: por moneda, cliente sumado entre responsables, abogado vacío = "Sin abogado"', () => {
+  const rows = [
+    row({ id: '1', responsable: 'Ana', importe: 10, abogado: 'Luis' }), row({ id: '2', responsable: 'Beto', importe: 5, tipo: 'gasto', horas: 0 }),
+    row({ id: '3', moneda: 'USD', importe: 7, abogado: 'Luis' }), row({ id: '4', proyecto: 'P2', proyecto_id: 2, importe: 1, abogado: 'Luis' }),
+  ]
+  assert.deepEqual(lib.resumenPor(rows, 'cliente').map(f => [f.moneda, f.nombre, f.importe, f.importe_gastos]), [['MXN', 'Cliente A', 16, 5], ['USD', 'Cliente A', 7, 0]])
+  assert.deepEqual(lib.resumenPor(rows, 'abogado').map(f => [f.moneda, f.nombre, f.importe]), [['MXN', 'Luis', 11], ['MXN', 'Sin abogado', 5], ['USD', 'Luis', 7]])
+  assert.deepEqual(lib.resumenPor(rows, 'proyecto').map(f => [f.nombre, f.detalle, f.importe]), [['P1', 'Cliente A', 15], ['P2', 'Cliente A', 1], ['P1', 'Cliente A', 7]])
+  assert.deepEqual(lib.resumenPor(rows, 'responsable').map(f => f.nombre), ['Ana', 'Beto', 'Ana'])
+  assert.deepEqual(lib.totalesResumen(lib.resumenPor(rows, 'abogado')).map(t => [t.moneda, t.renglones, t.importe, t.importe_gastos]), [['MXN', 3, 16, 5], ['USD', 1, 7, 0]])
+  assert.equal(lib.dinero(-1234.5), '$-1,234.50')
 })
 
 test('filtro en pantalla: texto sin acentos y responsable', () => {

@@ -7,13 +7,13 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { StatusModal, type StatusModalType } from '@/components/StatusModal'
 import { ThemeMenu } from '@/components/ThemeMenu'
-import { Montos, WipTree } from '@/components/WipTree'
+import { ResumenTabla, WipTabla } from '@/components/WipTree'
 import { cn } from '@/lib/utils'
 import { CALENDAR_URL, PROJECT_CONFIG_URL } from '@/lib/api'
-import { inputCls, labelCls, useTheme } from '@/lib/ui'
+import { inputCls, useTheme } from '@/lib/ui'
 import {
-  alternarTipo, buildTree, edadCache, filterRows, FILTROS_INICIALES, flatten, formatHoras, formatMoney, getWip, responsablesDe, sumTotals, TIPO_PLURAL, TIPOS, toCsv,
-  validateFiltros, type Filtros, type Tipo, type Vista, type WipResponse,
+  abiertosHasta, alternarTipo, buildTree, dinero, edadCache, filasVisibles, filterRows, FILTROS_INICIALES, flatten, formatHoras, getWip, NIVELES, responsablesDe,
+  resumenPor, SIN_RESPONSABLE, sumTotals, TIPO_PLURAL, TIPOS, toCsv, validateFiltros, type Eje, type Filtros, type Tipo, type Vista, type WipResponse,
 } from '@/lib/wip'
 import { MenuButton } from '@/components/MenuButton'
 
@@ -26,7 +26,15 @@ const VISTAS: { id: Vista; label: string }[] = [
   { id: 'facturado', label: 'Facturado' },
   { id: 'todo', label: 'Todo' },
 ]
-const segCls = (active: boolean) => cn('px-3 h-8 text-xs font-semibold rounded-md transition-all whitespace-nowrap',
+const VISTAS_TABLA: { id: 'arbol' | Eje; label: string }[] = [
+  { id: 'arbol', label: 'Árbol' },
+  { id: 'responsable', label: 'Por responsable' },
+  { id: 'cliente', label: 'Por cliente' },
+  { id: 'proyecto', label: 'Por proyecto' },
+  { id: 'abogado', label: 'Por abogado' },
+]
+const miniLabel = 'text-[10px] font-semibold uppercase tracking-wide text-slate-500'
+const segCls = (active: boolean) => cn('px-2.5 h-7 text-xs font-semibold rounded-md transition-all whitespace-nowrap',
   active ? 'bg-white text-theme-text shadow-sm border border-slate-200' : 'text-slate-500 hover:bg-theme-light border border-transparent')
 
 function App() {
@@ -80,7 +88,7 @@ function App() {
   useEffect(() => { load() }, [organizationId, filtros]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { controller.current?.abort(); window.clearTimeout(timer.current) }, [])
 
-  // ── Filtros en pantalla ──
+  // ── Filtros en pantalla (acotan el árbol, los totales, los resúmenes y el CSV) ──
   const [texto, setTexto] = useState('')
   const [responsable, setResponsable] = useState('')
   const rows = useMemo(() => (data ? flatten(data) : []), [data])
@@ -90,12 +98,17 @@ function App() {
   const tree = useMemo(() => buildTree(visibles), [visibles])
   const totales = useMemo(() => sumTotals(visibles), [visibles])
 
-  // Responsables abiertos por omisión; clientes y proyectos cerrados.
+  // ── Árbol: "ver hasta" un nivel, o abrir y cerrar fila por fila ──
+  const [vista, setVista] = useState<'arbol' | Eje>('arbol')
+  const [nivel, setNivel] = useState<number | null>(2)
   const [open, setOpen] = useState<Set<string>>(new Set())
-  useEffect(() => { setOpen(new Set(tree.map(r => r.key))) }, [data]) // eslint-disable-line react-hooks/exhaustive-deps
-  const toggle = (key: string) => setOpen(s => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n })
-  const expandAll = () => setOpen(new Set(tree.flatMap(r => [r.key, ...r.clientes.flatMap(c => [c.key, ...c.proyectos.map(p => p.key)])])))
-  const collapseAll = () => setOpen(new Set())
+  const [descCompleta, setDescCompleta] = useState(false)
+  // Al cargar o al filtrar se vuelve al nivel elegido; si se abrió a mano, se conserva lo abierto.
+  useEffect(() => { if (nivel !== null) setOpen(abiertosHasta(tree, nivel)) }, [tree]) // eslint-disable-line react-hooks/exhaustive-deps
+  const verHasta = (n: number) => { setNivel(n); setOpen(abiertosHasta(tree, n)) }
+  const toggle = (key: string) => { setNivel(null); setOpen(s => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n }) }
+  const filas = useMemo(() => filasVisibles(tree, open), [tree, open])
+  const resumen = useMemo(() => (vista === 'arbol' ? [] : resumenPor(visibles, vista)), [visibles, vista])
 
   const toggleTipo = (t: Tipo) => setFiltros(f => {
     const tipos = alternarTipo(f.tipos, t)
@@ -127,89 +140,86 @@ function App() {
     }
   }
 
-  const sinResponsable = tree.find(r => r.responsable === 'Sin responsable')
+  const sinResponsable = useMemo(() => {
+    const r = visibles.filter(x => (x.responsable || SIN_RESPONSABLE) === SIN_RESPONSABLE)
+    return r.length ? { clientes: new Set(r.map(x => x.cliente_id || x.cliente)).size, totales: sumTotals(r) } : null
+  }, [visibles])
 
   return (
-    <div className="min-h-screen bg-slate-50/50 p-2 sm:p-4 lg:p-8 flex justify-center items-start font-sans w-full">
+    <div className="min-h-screen bg-slate-50/50 p-2 sm:p-3 lg:p-4 flex justify-center items-start font-sans w-full">
       <Toaster position="top-center" richColors />
-      <Card className="w-full bg-gradient-to-b from-[#F5F8FD] to-white border border-slate-200 rounded-[20px] overflow-hidden p-3 sm:p-5 lg:p-8 relative animate__animated animate__fadeIn animate__faster">
+      <Card className="w-full bg-gradient-to-b from-[#F5F8FD] to-white border border-slate-200 rounded-[20px] overflow-hidden p-3 sm:p-4 relative animate__animated animate__fadeIn animate__faster">
         <div className="absolute top-[-10%] left-[-10%] w-[500px] h-[500px] bg-theme-from/5 rounded-full blur-[80px] animate-blob pointer-events-none z-0"></div>
         <div className="absolute top-0 left-0 right-0 h-15 bg-gradient-to-b from-theme-light to-transparent pointer-events-none z-0"></div>
 
         {/* ── ENCABEZADO ─────────────────────────────────────────────────── */}
-        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-5 lg:mb-6 gap-0 relative z-10">
-          <div className="flex items-center gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-theme-from to-theme-to flex items-center justify-center shrink-0 shadow-sm border border-black/5 text-white">
-              <Hourglass className="w-7 h-7" />
+        <div className="flex flex-wrap justify-between items-center mb-3 gap-3 relative z-10">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-theme-from to-theme-to flex items-center justify-center shrink-0 shadow-sm border border-black/5 text-white">
+              <Hourglass className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-3">
-                <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Trabajo en proceso (WIP)</h1>
+              <div className="flex items-center gap-2">
+                <h1 className="text-xl font-bold text-slate-900 tracking-tight">Trabajo en proceso (WIP)</h1>
                 <ThemeMenu theme={theme} setTheme={setTheme} />
                 <MenuButton />
               </div>
-              <p className="text-slate-500 text-sm mt-0.5">Tiempos, gastos y honorarios fijos por responsable, cliente y proyecto</p>
+              <p className="text-slate-500 text-xs">Tiempos, gastos y honorarios fijos por moneda, responsable, cliente y proyecto</p>
             </div>
           </div>
-          <div className="flex gap-3 mt-4 lg:mt-0 w-full lg:w-auto">
+          <div className="flex gap-2">
             <Button variant="outline" type="button" onClick={() => load(true)} disabled={loading || !organizationId}
-              className="flex-1 lg:flex-none h-11 sm:h-12 px-4 rounded-lg border-slate-200 text-slate-700 gap-2">
+              className="h-9 px-3 rounded-lg border-slate-200 text-slate-700 gap-2">
               <RefreshCw className={cn('w-4 h-4', loading && 'animate-spin')} />Actualizar de Books
             </Button>
             <Button variant="outline" type="button" onClick={handleCancel}
-              className="flex-1 lg:flex-none h-11 sm:h-12 px-6 rounded-lg border-slate-200 text-slate-700 hover:bg-slate-50 hover:text-slate-900 font-medium">
+              className="h-9 px-4 rounded-lg border-slate-200 text-slate-700 hover:bg-slate-50 hover:text-slate-900 font-medium">
               Regresar
             </Button>
           </div>
         </div>
 
-        {/* ── FILTROS ─────────────────────────────────────────────────────── */}
-        <div className="relative z-10 border border-slate-200 rounded-xl bg-white p-3 sm:p-4 mb-4 space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex gap-1 bg-slate-50 p-1 rounded-lg border border-slate-200" role="radiogroup" aria-label="Qué mostrar">
+        {/* ── FILTROS (una barra) ─────────────────────────────────────────── */}
+        <div className="relative z-10 border border-slate-200 rounded-xl bg-white px-3 py-2 mb-3">
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="flex gap-1 bg-slate-50 p-0.5 rounded-lg border border-slate-200" role="radiogroup" aria-label="Qué mostrar">
               {VISTAS.map(v => <button key={v.id} type="button" role="radio" aria-checked={filtros.vista === v.id} className={segCls(filtros.vista === v.id)} onClick={() => setFiltros(f => ({ ...f, vista: v.id }))}>{v.label}</button>)}
             </div>
-            <div className="flex gap-1 bg-slate-50 p-1 rounded-lg border border-slate-200" role="group" aria-label="Tipo">
+            <div className="flex gap-1 bg-slate-50 p-0.5 rounded-lg border border-slate-200" role="group" aria-label="Tipo">
               {TIPOS.map(t => {
                 const on = !filtros.tipos.length || filtros.tipos.includes(t)
                 return <button key={t} type="button" aria-pressed={on} className={segCls(on)} onClick={() => toggleTipo(t)}>{TIPO_PLURAL[t]}</button>
               })}
             </div>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-[repeat(4,minmax(0,160px))_auto] gap-2 items-end">
-            <label className="space-y-1"><span className={labelCls}>Desde</span>
-              <Input type="date" className={inputCls} value={borrador.desde} onChange={e => setBorrador(b => ({ ...b, desde: e.target.value }))} /></label>
-            <label className="space-y-1"><span className={labelCls}>Hasta</span>
-              <Input type="date" className={inputCls} value={borrador.hasta} onChange={e => setBorrador(b => ({ ...b, hasta: e.target.value }))} /></label>
-            <label className="space-y-1"><span className={labelCls}>Moneda</span>
-              <select className={cn(inputCls, 'w-full px-2 border')} value={borrador.moneda} onChange={e => setBorrador(b => ({ ...b, moneda: e.target.value }))}>
+            <label className="flex flex-col gap-0.5"><span className={miniLabel}>Desde</span>
+              <Input type="date" className={cn(inputCls, 'h-8 w-36')} value={borrador.desde} onChange={e => setBorrador(b => ({ ...b, desde: e.target.value }))} /></label>
+            <label className="flex flex-col gap-0.5"><span className={miniLabel}>Hasta</span>
+              <Input type="date" className={cn(inputCls, 'h-8 w-36')} value={borrador.hasta} onChange={e => setBorrador(b => ({ ...b, hasta: e.target.value }))} /></label>
+            <label className="flex flex-col gap-0.5"><span className={miniLabel}>Moneda</span>
+              <select className={cn(inputCls, 'h-8 w-24 px-2 border')} value={borrador.moneda} onChange={e => setBorrador(b => ({ ...b, moneda: e.target.value }))}>
                 <option value="">Todas</option><option>MXN</option><option>USD</option><option>EUR</option>
               </select></label>
-            <label className="space-y-1"><span className={labelCls}>Origen</span>
-              <select className={cn(inputCls, 'w-full px-2 border')} value={borrador.origen} onChange={e => setBorrador(b => ({ ...b, origen: e.target.value as Filtros['origen'] }))}>
+            <label className="flex flex-col gap-0.5"><span className={miniLabel}>Origen</span>
+              <select className={cn(inputCls, 'h-8 w-40 px-2 border')} value={borrador.origen} onChange={e => setBorrador(b => ({ ...b, origen: e.target.value as Filtros['origen'] }))}>
                 <option value="">Aptus y Books</option><option value="aptus">Capturado en Aptus</option><option value="books">Histórico de Books</option>
               </select></label>
-            <div className="col-span-2 sm:col-span-4 lg:col-span-1 flex gap-2">
-              <Button type="button" className="h-9 flex-1 lg:flex-none" disabled={!pendientesDeAplicar || !!errorFechas || loading} onClick={aplicar}>Aplicar</Button>
-              <Button type="button" variant="outline" className="h-9 border-slate-200" onClick={limpiar}>Limpiar</Button>
-            </div>
-          </div>
-          {errorFechas && <p role="alert" className="text-xs text-red-700">{errorFechas}</p>}
-          <div className="grid grid-cols-1 sm:grid-cols-[1fr_260px] gap-2">
-            <div className="relative">
+            <Button type="button" className="h-8" disabled={!pendientesDeAplicar || !!errorFechas || loading} onClick={aplicar}>Aplicar</Button>
+            <Button type="button" variant="outline" className="h-8 border-slate-200" onClick={limpiar}>Limpiar</Button>
+            <div className="relative flex-1 min-w-[220px]">
               <Search className="w-4 h-4 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <Input className={cn(inputCls, 'pl-8 pr-8')} placeholder="Buscar cliente, proyecto, abogado o descripción" value={texto} onChange={e => setTexto(e.target.value)} aria-label="Buscar" />
+              <Input className={cn(inputCls, 'h-8 pl-8 pr-8')} placeholder="Buscar cliente, proyecto, abogado o descripción" value={texto} onChange={e => setTexto(e.target.value)} aria-label="Buscar" />
               {texto && <button type="button" aria-label="Borrar búsqueda" className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600" onClick={() => setTexto('')}><X className="w-4 h-4" /></button>}
             </div>
-            <select className={cn(inputCls, 'w-full px-2 border')} value={responsable} onChange={e => setResponsable(e.target.value)} aria-label="Responsable">
+            <select className={cn(inputCls, 'h-8 w-52 px-2 border')} value={responsable} onChange={e => setResponsable(e.target.value)} aria-label="Responsable">
               <option value="">Todos los responsables</option>
               {responsables.map(r => <option key={r} value={r}>{r}</option>)}
             </select>
           </div>
+          {errorFechas && <p role="alert" className="mt-1 text-xs text-red-700">{errorFechas}</p>}
         </div>
 
         {/* ── CONTENIDO ───────────────────────────────────────────────────── */}
-        <div className="relative z-10 space-y-4">
+        <div className="relative z-10 space-y-2">
           {loadError && (
             <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 flex flex-wrap items-center justify-between gap-2">
               {loadError}
@@ -224,53 +234,63 @@ function App() {
           )}
 
           {data && (
-            <div className={cn("space-y-4 transition-opacity", loading && "opacity-50 pointer-events-none")} aria-busy={loading}>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className={cn('space-y-2 transition-opacity', loading && 'opacity-50 pointer-events-none')} aria-busy={loading}>
+              {/* Totales por moneda (nunca se suman monedas distintas) */}
+              <div className="flex flex-wrap gap-2">
                 {totales.length ? totales.map(t => (
-                  <div key={t.moneda} className="border border-slate-200 rounded-xl bg-white p-4">
-                    <p className="text-[11px] font-semibold text-slate-500">Total {t.moneda}</p>
-                    <p className="text-2xl font-bold text-slate-900 tabular-nums">{formatMoney(t.importe)}</p>
-                    <dl className="mt-2 grid grid-cols-3 gap-2 text-[11px] text-slate-600">
-                      <div><dt className="text-slate-400">Tiempos</dt><dd className="tabular-nums">{formatMoney(t.importe_tiempo)}</dd></div>
-                      <div><dt className="text-slate-400">Gastos</dt><dd className="tabular-nums">{formatMoney(t.importe_gastos)}</dd></div>
-                      <div><dt className="text-slate-400">Fijos</dt><dd className="tabular-nums">{formatMoney(t.importe_fijos)}</dd></div>
-                    </dl>
-                    <p className="mt-2 text-[11px] text-slate-500">{t.renglones} registros · {formatHoras(t.horas)} h</p>
+                  <div key={t.moneda} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 border border-slate-200 rounded-lg bg-white px-3 py-1.5 text-[11px] text-slate-500">
+                    <span className="text-sm font-bold text-slate-900 tabular-nums">{dinero(t.importe)} <span className="text-[10px] text-slate-500">{t.moneda}</span></span>
+                    <span>Tiempos <b className="text-slate-700 tabular-nums">{dinero(t.importe_tiempo)}</b></span>
+                    <span>Gastos <b className="text-slate-700 tabular-nums">{dinero(t.importe_gastos)}</b></span>
+                    {!!t.importe_fijos && <span>Fijos <b className="text-slate-700 tabular-nums">{dinero(t.importe_fijos)}</b></span>}
+                    <span className="tabular-nums">{formatHoras(t.horas)} h · {t.renglones} reg.</span>
                   </div>
                 )) : <p className="text-sm text-slate-500">No hay registros con estos filtros.</p>}
               </div>
 
-              {!!tree.length && (
+              {sinResponsable && (
+                <p className="text-[11px] text-amber-800 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1">
+                  {sinResponsable.clientes} cliente(s) sin responsable de {data.rol_responsable === 'cobranza' ? 'cobranza' : 'facturación'}
+                  {' '}({sinResponsable.totales.map(t => `${dinero(t.importe)} ${t.moneda}`).join(' · ')}). Se asigna en{' '}
+                  <a className="underline font-medium" href={`${PROJECT_CONFIG_URL}?organization_id=${encodeURIComponent(organizationId ?? '')}`}>Configuración del proyecto</a>.
+                </p>
+              )}
+
+              {!!visibles.length && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs text-slate-500 flex items-center gap-1.5"><ListTree className="w-4 h-4" />{visibles.length} de {rows.length} registros · {tree.length} responsable(s)</p>
-                  <div className="flex gap-2">
-                    <Button variant="outline" size="sm" className="h-8 border-slate-200" onClick={expandAll}>Expandir todo</Button>
-                    <Button variant="outline" size="sm" className="h-8 border-slate-200" onClick={collapseAll}>Contraer todo</Button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex gap-1 bg-slate-50 p-0.5 rounded-lg border border-slate-200" role="tablist" aria-label="Vista">
+                      {VISTAS_TABLA.map(v => <button key={v.id} type="button" role="tab" aria-selected={vista === v.id} className={segCls(vista === v.id)} onClick={() => setVista(v.id)}>{v.label}</button>)}
+                    </div>
+                    {vista === 'arbol' && (
+                      <div className="flex items-center gap-1 bg-slate-50 p-0.5 rounded-lg border border-slate-200" role="group" aria-label="Ver hasta">
+                        <span className="pl-2 pr-1 text-[11px] text-slate-500 flex items-center gap-1"><ListTree className="w-3.5 h-3.5" />Ver hasta</span>
+                        {NIVELES.map((label, n) => <button key={label} type="button" aria-pressed={nivel === n} className={segCls(nivel === n)} onClick={() => verHasta(n)}>{label}</button>)}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-slate-500">{visibles.length} de {rows.length} registros</span>
+                    {vista === 'arbol' && <Button variant="outline" size="sm" className="h-8 border-slate-200" aria-pressed={descCompleta} onClick={() => setDescCompleta(d => !d)}>{descCompleta ? 'Descripción en una línea' : 'Descripción completa'}</Button>}
                     <Button variant="outline" size="sm" className="h-8 gap-1.5 border-slate-200" onClick={descargarCsv}><Download className="w-3.5 h-3.5" />CSV</Button>
                   </div>
                 </div>
               )}
 
-              {sinResponsable && (
-                <p className="text-xs text-amber-800 rounded-lg border border-amber-200 bg-amber-50 p-2">
-                  {sinResponsable.clientes.length} cliente(s) sin responsable de {data.rol_responsable === 'cobranza' ? 'cobranza' : 'facturación'}{' '}
-                  (<Montos totales={sinResponsable.totales} className="inline-flex flex-row gap-2" />). Se asigna en{' '}
-                  <a className="underline font-medium" href={`${PROJECT_CONFIG_URL}?organization_id=${encodeURIComponent(organizationId ?? '')}`}>Configuración del proyecto</a>.
-                </p>
-              )}
-
-              {!!tree.length && <WipTree tree={tree} open={open} toggle={toggle} />}
+              {!!visibles.length && (vista === 'arbol'
+                ? <WipTabla filas={filas} toggle={toggle} descCompleta={descCompleta} />
+                : <ResumenTabla eje={vista} filas={resumen} />)}
 
               <p className="text-[11px] text-slate-500">
                 Datos de Books {edadCache(data.cache?.edad_s)}{data.actualizando || data.cache?.actualizando ? ' (actualizándose en segundo plano)' : ''}.
-                {' '}No se suman monedas distintas.
+                {' '}No se suman monedas distintas. Clic en una fila de grupo para abrirla o cerrarla.
                 {!!data.omitidos?.duplicados_respaldados && ` ${data.omitidos.duplicados_respaldados} tiempo(s) respaldados en Books se muestran una sola vez, con su tarifa real.`}
                 {' '}El ícono <span className="text-amber-600">ⓘ</span> marca tiempos históricos de Books valuados con la tarifa plana del proyecto.
+                {' '}Solo consulta: desde aquí no se escribe en Aptus ni en Books.
               </p>
             </div>
           )}
         </div>
-        <p className="mt-4 text-[11px] text-slate-500 relative z-10">Solo consulta: desde aquí no se escribe en Aptus ni en Books.</p>
       </Card>
 
       <StatusModal
