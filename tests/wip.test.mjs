@@ -115,3 +115,11 @@ test('getWip: { listo: false } se devuelve para reintentar; error de la API con 
     await assert.rejects(lib.getWip('1', lib.FILTROS_INICIALES), /conexión/)
   } finally { globalThis.fetch = original }
 })
+
+test('CSV del resumen: una fila por valor y el total de cada moneda', () => {
+  const t = (moneda, nombre, importe, extra = {}) => ({ moneda, nombre, renglones: 1, horas: 2, importe_tiempo: importe, importe_gastos: 0, importe_fijos: 0, importe, ...extra })
+  const lineas = lib.resumenCsv('cliente', [t('MXN', 'Avolar', 100), t('MXN', '=Cliente', 50, { detalle: 'P-1' }), t('USD', 'Go Sharp', 10)]).replace('﻿', '').split('\r\n')
+  assert.equal(lineas[0], 'Moneda,Cliente,Detalle,Registros,Horas,Tiempos,Gastos,Fijos,Total')
+  assert.equal(lineas[2], "MXN,'=Cliente,P-1,1,2,50,0,0,50")
+  assert.deepEqual(lineas.slice(4), ['MXN,Total,,2,4,150,0,0,150', 'USD,Total,,1,2,10,0,0,10'])
+})

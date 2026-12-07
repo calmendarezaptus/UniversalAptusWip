@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import 'animate.css'
 import { Toaster } from 'sonner'
-import { Download, Hourglass, ListTree, Loader2, RefreshCw, Search, X } from 'lucide-react'
+import { Hourglass, ListTree, Loader2, RefreshCw, Search, X } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -12,10 +12,11 @@ import { cn } from '@/lib/utils'
 import { CALENDAR_URL, PROJECT_CONFIG_URL } from '@/lib/api'
 import { inputCls, useTheme } from '@/lib/ui'
 import {
-  abiertosHasta, alternarTipo, buildTree, dinero, edadCache, filasVisibles, filterRows, FILTROS_INICIALES, flatten, formatHoras, getWip, NIVELES, responsablesDe,
-  resumenPor, SIN_RESPONSABLE, sumTotals, TIPO_PLURAL, TIPOS, toCsv, validateFiltros, type Eje, type Filtros, type Tipo, type Vista, type WipResponse,
+  abiertosHasta, alternarTipo, buildTree, dinero, edadCache, filasVisibles, filterRows, FILTROS_INICIALES, flatten, formatFecha, formatHoras, getWip, NIVELES, responsablesDe,
+  resumenCsv, resumenPor, SIN_RESPONSABLE, sumTotals, TIPO_PLURAL, TIPOS, toCsv, validateFiltros, type Eje, type Filtros, type Tipo, type Vista, type WipResponse,
 } from '@/lib/wip'
 import { MenuButton } from '@/components/MenuButton'
+import { BotonCsv, BotonPdf, EncabezadoImpresion } from '@/components/Exportar'
 
 type Modal = { isOpen: boolean; type: StatusModalType; title: string; message: string }
 const REINTENTO_MS = 4000
@@ -118,14 +119,15 @@ function App() {
   const pendientesDeAplicar = borrador.desde !== filtros.desde || borrador.hasta !== filtros.hasta || borrador.moneda !== filtros.moneda || borrador.origen !== filtros.origen
   const limpiar = () => { setBorrador({ desde: '', hasta: '', moneda: '', origen: '' }); setFiltros(FILTROS_INICIALES); setTexto(''); setResponsable('') }
 
-  function descargarCsv() {
-    const blob = new Blob([toCsv(visibles)], { type: 'text/csv;charset=utf-8' })
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(blob)
-    a.download = `WIP-${new Date().toISOString().slice(0, 10)}.csv`
-    document.body.appendChild(a); a.click(); a.remove()
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000)
-  }
+  // CSV y PDF de lo que se ve: el detalle en el árbol, o el resumen elegido.
+  const nombreExport = `WIP ${VISTAS.find(v => v.id === filtros.vista)?.label ?? ''}${vista === 'arbol' ? '' : ' ' + VISTAS_TABLA.find(v => v.id === vista)?.label.toLowerCase()} ${new Date().toISOString().slice(0, 10)}`
+  const lineasImpresion = [
+    [`Vista: ${VISTAS.find(v => v.id === filtros.vista)?.label}`, filtros.tipos.length ? filtros.tipos.map(t => TIPO_PLURAL[t]).join(', ') : 'Tiempos, gastos y fijos',
+      (filtros.desde || filtros.hasta) && `Fechas: ${filtros.desde ? formatFecha(filtros.desde) : '…'} – ${filtros.hasta ? formatFecha(filtros.hasta) : '…'}`,
+      filtros.moneda && `Moneda: ${filtros.moneda}`, filtros.origen && (filtros.origen === 'aptus' ? 'Capturado en Aptus' : 'Histórico de Books'),
+      responsable && `Responsable: ${responsable}`, texto.trim() && `Búsqueda: "${texto.trim()}"`].filter(Boolean).join(' · '),
+    `${vista === 'arbol' ? 'Detalle' : VISTAS_TABLA.find(v => v.id === vista)?.label} · ${visibles.length} de ${rows.length} registros`,
+  ]
 
   function handleCancel() {
     const params = new URLSearchParams(window.location.search)
@@ -146,14 +148,14 @@ function App() {
   }, [visibles])
 
   return (
-    <div className="min-h-screen bg-slate-50/50 p-2 sm:p-3 lg:p-4 flex justify-center items-start font-sans w-full">
+    <div className="min-h-screen bg-slate-50/50 p-2 sm:p-3 lg:p-4 print:p-0 flex justify-center items-start font-sans w-full">
       <Toaster position="top-center" richColors />
-      <Card className="w-full bg-gradient-to-b from-[#F5F8FD] to-white border border-slate-200 rounded-[20px] overflow-hidden p-3 sm:p-4 relative animate__animated animate__fadeIn animate__faster">
-        <div className="absolute top-[-10%] left-[-10%] w-[500px] h-[500px] bg-theme-from/5 rounded-full blur-[80px] animate-blob pointer-events-none z-0"></div>
-        <div className="absolute top-0 left-0 right-0 h-15 bg-gradient-to-b from-theme-light to-transparent pointer-events-none z-0"></div>
+      <Card className="w-full bg-gradient-to-b from-[#F5F8FD] to-white border border-slate-200 rounded-[20px] overflow-hidden p-3 sm:p-4 print:p-0 print:border-0 print:shadow-none print:rounded-none print:bg-none print:bg-white relative animate__animated animate__fadeIn animate__faster">
+        <div className="absolute top-[-10%] left-[-10%] w-[500px] h-[500px] bg-theme-from/5 rounded-full blur-[80px] animate-blob pointer-events-none z-0 print:hidden"></div>
+        <div className="absolute top-0 left-0 right-0 h-15 bg-gradient-to-b from-theme-light to-transparent pointer-events-none z-0 print:hidden"></div>
 
         {/* ── ENCABEZADO ─────────────────────────────────────────────────── */}
-        <div className="flex flex-wrap justify-between items-center mb-3 gap-3 relative z-10">
+        <div className="flex flex-wrap justify-between items-center mb-3 gap-3 relative z-10 print:hidden">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-theme-from to-theme-to flex items-center justify-center shrink-0 shadow-sm border border-black/5 text-white">
               <Hourglass className="w-5 h-5" />
@@ -180,7 +182,7 @@ function App() {
         </div>
 
         {/* ── FILTROS (una barra) ─────────────────────────────────────────── */}
-        <div className="relative z-10 border border-slate-200 rounded-xl bg-white px-3 py-2 mb-3">
+        <div className="relative z-10 border border-slate-200 rounded-xl bg-white px-3 py-2 mb-3 print:hidden">
           <div className="flex flex-wrap items-end gap-2">
             <div className="flex gap-1 bg-slate-50 p-0.5 rounded-lg border border-slate-200" role="radiogroup" aria-label="Qué mostrar">
               {VISTAS.map(v => <button key={v.id} type="button" role="radio" aria-checked={filtros.vista === v.id} className={segCls(filtros.vista === v.id)} onClick={() => setFiltros(f => ({ ...f, vista: v.id }))}>{v.label}</button>)}
@@ -235,6 +237,7 @@ function App() {
 
           {data && (
             <div className={cn('space-y-2 transition-opacity', loading && 'opacity-50 pointer-events-none')} aria-busy={loading}>
+              <EncabezadoImpresion titulo="Trabajo en proceso (WIP)" lineas={lineasImpresion} />
               {/* Totales por moneda (nunca se suman monedas distintas) */}
               <div className="flex flex-wrap gap-2">
                 {totales.length ? totales.map(t => (
@@ -257,7 +260,7 @@ function App() {
               )}
 
               {!!visibles.length && (
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="flex gap-1 bg-slate-50 p-0.5 rounded-lg border border-slate-200" role="tablist" aria-label="Vista">
                       {VISTAS_TABLA.map(v => <button key={v.id} type="button" role="tab" aria-selected={vista === v.id} className={segCls(vista === v.id)} onClick={() => setVista(v.id)}>{v.label}</button>)}
@@ -272,7 +275,8 @@ function App() {
                   <div className="flex items-center gap-2">
                     <span className="text-[11px] text-slate-500">{visibles.length} de {rows.length} registros</span>
                     {vista === 'arbol' && <Button variant="outline" size="sm" className="h-8 border-slate-200" aria-pressed={descCompleta} onClick={() => setDescCompleta(d => !d)}>{descCompleta ? 'Descripción en una línea' : 'Descripción completa'}</Button>}
-                    <Button variant="outline" size="sm" className="h-8 gap-1.5 border-slate-200" onClick={descargarCsv}><Download className="w-3.5 h-3.5" />CSV</Button>
+                    <BotonCsv nombre={nombreExport} csv={() => (vista === 'arbol' ? toCsv(visibles) : resumenCsv(vista, resumen))} />
+                    <BotonPdf titulo={nombreExport} />
                   </div>
                 </div>
               )}

@@ -237,7 +237,25 @@ export function edadCache(segundos?: number) {
   return `hace ${Math.round(min / 60)} h`
 }
 
+// Resumen por responsable, cliente, proyecto o abogado, con el total de cada moneda al final.
+export function resumenCsv(eje: Eje, filas: FilaResumen[]): string {
+  const titulo: Record<Eje, string> = { responsable: 'Responsable', cliente: 'Cliente', proyecto: 'Proyecto', abogado: 'Abogado' }
+  const fila = (nombre: string, detalle: string, t: Total) => [t.moneda, nombre, detalle, t.renglones, t.horas, t.importe_tiempo, t.importe_gastos, t.importe_fijos, t.importe]
+  return toCsvGenerico(['Moneda', titulo[eje], 'Detalle', 'Registros', 'Horas', 'Tiempos', 'Gastos', 'Fijos', 'Total'],
+    [...filas.map(f => fila(f.nombre, f.detalle ?? '', f)), ...totalesResumen(filas).map(t => fila('Total', '', t))])
+}
 // CSV con BOM para que Excel respete acentos. Separador coma; comillas dobles escapadas.
+// Texto que empieza con = + - @ se antepone con ' para que Excel no lo tome como fórmula.
+function toCsvGenerico(head: string[], rows: unknown[][]): string {
+  const cell = (v: unknown) => {
+    let s = String(v ?? '')
+    if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = "'" + s
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+  }
+  return '﻿' + [head, ...rows].map(r => r.map(cell).join(',')).join('\r\n')
+}
+
+// Detalle: una fila por renglón.
 export function toCsv(rows: Renglon[]): string {
   const cols: [string, (r: Renglon) => unknown][] = [
     ['Responsable', r => r.responsable], ['Cliente', r => r.cliente], ['Proyecto', r => r.proyecto], ['Fecha', r => r.fecha],
@@ -246,11 +264,5 @@ export function toCsv(rows: Renglon[]): string {
     ['Tarifa', r => r.tarifa ?? ''], ['Tarifa de referencia', r => r.tarifa_referencia ? 'Sí' : ''], ['Importe', r => r.importe], ['Moneda', r => r.moneda],
     ['Prebill', r => r.prebill?.id ?? ''], ['Factura', r => r.prebill?.factura ?? r.zoho_invoice_number ?? ''],
   ]
-  // Texto que empieza con = + - @ se antepone con ' para que Excel no lo tome como fórmula.
-  const cell = (v: unknown) => {
-    let s = String(v ?? '')
-    if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = "'" + s
-    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-  }
-  return '﻿' + [cols.map(c => c[0]).join(','), ...rows.map(r => cols.map(([, f]) => cell(f(r))).join(','))].join('\r\n')
+  return toCsvGenerico(cols.map(c => c[0]), rows.map(r => cols.map(([, f]) => f(r))))
 }
