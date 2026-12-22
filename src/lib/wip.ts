@@ -110,10 +110,9 @@ export function sumTotals(rows: Renglon[]): Total[] {
     t.importe += imp
     map.set(r.moneda, t)
   }
-  const orden = ['MXN', 'USD', 'EUR']
   return [...map.values()]
     .map(t => ({ ...t, horas: round2(t.horas), importe_tiempo: round2(t.importe_tiempo), importe_gastos: round2(t.importe_gastos), importe_fijos: round2(t.importe_fijos), importe: round2(t.importe) }))
-    .sort((a, b) => (orden.indexOf(a.moneda) + 1 || 9) - (orden.indexOf(b.moneda) + 1 || 9) || a.moneda.localeCompare(b.moneda))
+    .sort((a, b) => byMoneda(a.moneda, b.moneda))
 }
 
 // ── Árbol como el WIP original: Moneda → Responsable → Cliente → Proyecto → renglones ──
@@ -128,8 +127,10 @@ function groupBy<T>(rows: T[], key: (r: T) => string): Map<string, T[]> {
   return m
 }
 const byName = (a: string, b: string) => a.localeCompare(b, 'es', { sensitivity: 'base' })
-const ORDEN_MONEDA = ['MXN', 'USD', 'EUR']
-const byMoneda = (a: string, b: string) => (ORDEN_MONEDA.indexOf(a) + 1 || 9) - (ORDEN_MONEDA.indexOf(b) + 1 || 9) || a.localeCompare(b)
+// Orden de las monedas: primero la base del despacho (DOP en Ríos Legal); sin datos, MXN, USD, EUR como antes.
+let ORDEN_MONEDA: string[] = ['MXN', 'USD', 'EUR']
+export const fijarOrdenMonedas = (lista: readonly string[]) => { if (lista.length) ORDEN_MONEDA = [...lista] }
+function byMoneda(a: string, b: string) { return (ORDEN_MONEDA.indexOf(a) + 1 || 99) - (ORDEN_MONEDA.indexOf(b) + 1 || 99) || a.localeCompare(b) }
 const byResponsable = (a: string, b: string) => (a === SIN_RESPONSABLE ? 1 : 0) - (b === SIN_RESPONSABLE ? 1 : 0) || byName(a, b)
 const ORDEN_TIPO: Record<string, number> = { tiempo: 0, gasto: 1, fijo: 2 }
 // Como el original: primero tiempos, luego gastos (y fijos); cada grupo por fecha ascendente.

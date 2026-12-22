@@ -123,3 +123,13 @@ test('CSV del resumen: una fila por valor y el total de cada moneda', () => {
   assert.equal(lineas[2], "MXN,'=Cliente,P-1,1,2,50,0,0,50")
   assert.deepEqual(lineas.slice(4), ['MXN,Total,,2,4,150,0,0,150', 'USD,Total,,1,2,10,0,0,10'])
 })
+
+test('orden de monedas: primero la base del despacho (DOP en Ríos Legal); sin datos, MXN, USD, EUR', () => {
+  const t = m => ({ moneda: m, tipo: 'tiempo', horas: 1, importe: 1 })
+  assert.deepEqual(lib.sumTotals([t('USD'), t('DOP'), t('MXN')]).map(x => x.moneda), ['MXN', 'USD', 'DOP'])
+  lib.fijarOrdenMonedas(['DOP', 'USD'])
+  assert.deepEqual(lib.sumTotals([t('USD'), t('MXN'), t('DOP')]).map(x => x.moneda), ['DOP', 'USD', 'MXN'])
+  lib.fijarOrdenMonedas([])
+  assert.deepEqual(lib.sumTotals([t('USD'), t('DOP')]).map(x => x.moneda), ['DOP', 'USD'])
+  lib.fijarOrdenMonedas(['MXN', 'USD', 'EUR'])
+})

@@ -13,8 +13,9 @@ import { CALENDAR_URL, PROJECT_CONFIG_URL } from '@/lib/api'
 import { inputCls, useTheme } from '@/lib/ui'
 import {
   abiertosHasta, alternarTipo, buildTree, dinero, edadCache, filasVisibles, filterRows, FILTROS_INICIALES, flatten, formatFecha, formatHoras, getWip, NIVELES, responsablesDe,
-  resumenCsv, resumenPor, SIN_RESPONSABLE, sumTotals, TIPO_PLURAL, TIPOS, toCsv, validateFiltros, type Eje, type Filtros, type Tipo, type Vista, type WipResponse,
+  fijarOrdenMonedas, resumenCsv, resumenPor, SIN_RESPONSABLE, sumTotals, TIPO_PLURAL, TIPOS, toCsv, validateFiltros, type Eje, type Filtros, type Tipo, type Vista, type WipResponse,
 } from '@/lib/wip'
+import { opcionesMoneda, useMonedas } from '@/lib/monedas'
 import { MenuButton } from '@/components/MenuButton'
 import { BotonCsv, BotonPdf, EncabezadoImpresion } from '@/components/Exportar'
 
@@ -41,6 +42,8 @@ const segCls = (active: boolean) => cn('px-2.5 h-7 text-xs font-semibold rounded
 function App() {
   const [theme, setTheme] = useTheme()
   const [organizationId, setOrganizationId] = useState<string | null>(null)
+  const monedas = useMonedas(organizationId)
+  fijarOrdenMonedas(monedas.monedas)
   const [statusModal, setStatusModal] = useState<Modal>({ isOpen: false, type: 'info', title: '', message: '' })
 
   useEffect(() => {
@@ -96,8 +99,8 @@ function App() {
   const responsables = useMemo(() => responsablesDe(rows), [rows])
   useEffect(() => { if (responsable && !responsables.includes(responsable)) setResponsable('') }, [responsables, responsable])
   const visibles = useMemo(() => filterRows(rows, { texto, responsable }), [rows, texto, responsable])
-  const tree = useMemo(() => buildTree(visibles), [visibles])
-  const totales = useMemo(() => sumTotals(visibles), [visibles])
+  const tree = useMemo(() => buildTree(visibles), [visibles, monedas]) // eslint-disable-line react-hooks/exhaustive-deps
+  const totales = useMemo(() => sumTotals(visibles), [visibles, monedas]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Árbol: "ver hasta" un nivel, o abrir y cerrar fila por fila ──
   const [vista, setVista] = useState<'arbol' | Eje>('arbol')
@@ -199,7 +202,7 @@ function App() {
               <Input type="date" className={cn(inputCls, 'h-8 w-36')} value={borrador.hasta} onChange={e => setBorrador(b => ({ ...b, hasta: e.target.value }))} /></label>
             <label className="flex flex-col gap-0.5"><span className={miniLabel}>Moneda</span>
               <select className={cn(inputCls, 'h-8 w-24 px-2 border')} value={borrador.moneda} onChange={e => setBorrador(b => ({ ...b, moneda: e.target.value }))}>
-                <option value="">Todas</option><option>MXN</option><option>USD</option><option>EUR</option>
+                <option value="">Todas</option>{opcionesMoneda(monedas, borrador.moneda).map(m => <option key={m}>{m}</option>)}
               </select></label>
             <label className="flex flex-col gap-0.5"><span className={miniLabel}>Origen</span>
               <select className={cn(inputCls, 'h-8 w-40 px-2 border')} value={borrador.origen} onChange={e => setBorrador(b => ({ ...b, origen: e.target.value as Filtros['origen'] }))}>
